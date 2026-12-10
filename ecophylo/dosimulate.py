@@ -988,12 +988,14 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
             raise Exception(f"Simulated MRCA ({tree.time(tree.root)}) predates"+
                              " fixed limit ({mrca})")
     #print(tree.draw(format="unicode"))
-    node_labels = {u: str(u)+'_'+str(tree.population(u)) for u in tree.nodes()\
-                                                           if tree.is_sample(u)}
-    tree = Tree(tree.newick(node_labels = node_labels))
     
     if spmodel == "genealogy":
         return tree
+    
+    node_labels = {u: str(u)+'_'+str(tree.population(u)) for u in tree.nodes()\
+                                                           if tree.is_sample(u)}
+        
+    tree = Tree(tree.newick(node_labels = node_labels))
     
     phylo = phylogen.toPhylo(
         tree= tree, mu= mu, tau= tau, spmodel = spmodel, age = age, seed= seed,
