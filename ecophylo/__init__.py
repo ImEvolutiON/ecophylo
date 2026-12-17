@@ -6,7 +6,6 @@ from ecophylo.dosimulate import sample
 from ecophylo.pastdemo import timeframes
 
 from ecophylo.phylogen import toPhylo
-from ecophylo.phylogen import ubranch_mutation
 
 from ecophylo.sumstat import getAbund
 from ecophylo.sumstat import getDeme

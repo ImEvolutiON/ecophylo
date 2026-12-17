@@ -22,15 +22,16 @@ import numpy as np
 from ete3 import Tree
 import pandas as pd
 from scipy.stats import loguniform
-import collections
+from collections.abc import Iterable
 import copy
 
 from ecophylo import pastdemo
 from ecophylo import phylogen
 from ecophylo import sumstat
 
-def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic", 
-             age = "mutation", gr_rates = None, changetimes = None,
+def dosimuls(nsim, samples, deme_sizes, speciation_initiation, speciation_completion = 0,
+             speciation_model = "point", species_definition = "loose",
+             gr_rates = None, changetimes = None,
              mrca = None, migr = 1,  migr_times = None, splits = None, 
              verbose = False, output = ['Params'], # Params, Sumstat, Tree
              file_name = None, seed = None):
@@ -95,9 +96,8 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
     # file_name
     if file_name is not None and not isinstance(file_name, str) :
         raise ValueError("file_name must be string value.")
-    if spmodel == "genealogy":
-        raise ValueError("spmodel='genealogy' is not supported in dosimuls(), please use simulate()"
-                         " to generate raw genealogies")
+    if species_definition not in ("loose", "lacy"):
+        raise ValueError("species_definition must be 'loose' or 'lacy' in dosimuls()")
             
 
     # register None values before they are initiated
@@ -107,13 +107,21 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
         else : Nonedef[i] = False
     
     # IDIOTPROOF and Register locations
-    samples, deme_sizes, mu, tau, gr_rates, changetimes, mrca, migr, migr_times, \
-                    splits, verbose, seed, prior_locate = check_params(
-        samples = samples, deme_sizes = deme_sizes, mu = mu, tau = tau,
+    
+    if seed is not None and not isinstance(seed, (int, float)):
+        raise ValueError("seed must be an integer")
+    if seed is not None:
+        seed = int(seed)
+    prior_rng = random.Random(seed)
+    
+    samples, deme_sizes, speciation_initiation, speciation_completion, gr_rates, changetimes, mrca, migr, migr_times, \
+                    splits, verbose, _, prior_locate = check_params(
+        samples = samples, deme_sizes = deme_sizes, speciation_initiation = speciation_initiation,
+        speciation_completion = speciation_completion,
         gr_rates = gr_rates, 
         changetimes = changetimes, mrca = mrca, migr = migr, 
         migr_times = migr_times, splits = splits, 
-        verbose = verbose, seed = seed, prior_locate = 'naive'
+        verbose = verbose, seed = prior_rng.getrandbits(32), prior_locate = 'naive'
     )
     if seed == 324:
         raise Warning("JE NE MANGE PAS DE GRAINES !")
@@ -133,8 +141,8 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
     prior_names = []
     for prior in prior_locate :
         if prior[0] == "samples": prior_names.append(f'samples_pop{prior[1]}')
-        if prior[0] == "mu": prior_names.append('mu')
-        if prior[0] == "tau": prior_names.append('tau')
+        if prior[0] == "speciation_initiation": prior_names.append('speciation_initiation')
+        if prior[0] == "speciation_completion": prior_names.append('speciation_completion')
         if prior[0] == "deme_sizes":
             prior_names.append(f'deme_sizes_pop{prior[1]}_t{prior[2]}')
         if prior[0] == "changetimes":
@@ -147,12 +155,12 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
         tmp_name = f'samples_pop{j}'
         if tmp_name in prior_names: params[tmp_name] =  [None]*nsim
         else: params[tmp_name] = [samples[j]]*nsim
-    ## mu
-    if "mu" in priors: params["mu"] = [None]*nsim 
-    else: params["mu"] = [mu]*nsim
-    ## tau
-    if "tau" in priors: params["tau"] = [None]*nsim 
-    else: params["tau"] = [tau]*nsim
+    ## speciation_initiation
+    if "speciation_initiation" in priors: params["speciation_initiation"] = [None]*nsim 
+    else: params["speciation_initiation"] = [speciation_initiation]*nsim
+    ## speciation_completion
+    if "speciation_completion" in priors: params["speciation_completion"] = [None]*nsim 
+    else: params["speciation_completion"] = [speciation_completion]*nsim
     ## deme_sizes
     for j in range(len(deme_sizes)):
         for jj in range(len(deme_sizes[j])):
@@ -203,14 +211,18 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
     result = list()
     abund = list()
     diver = list()
-    trees = ""
+    save_trees = file_name is not None and "Trees" in output
+    trees = []
     failed = 0
     i = 0
     while i < nsim and failed < 100:
         # SIMULATE
         phylo = simulate(
-            samples = samples, deme_sizes = deme_sizes, mu = mu, tau = tau,
-            spmodel = spmodel, age = age, gr_rates = gr_rates,
+            samples = samples, deme_sizes = deme_sizes,
+            speciation_model= speciation_model,
+            speciation_initiation = speciation_initiation,
+            speciation_completion = speciation_completion,
+            species_definition=species_definition, gr_rates = gr_rates,
             changetimes = changetimes, mrca = mrca, migr = migr, 
             migr_times = migr_times, splits = splits, verbose = False,
             seed = seed, force = True
@@ -225,10 +237,10 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
                 tmp_p = prior_locate[ii]
                 if tmp_p[0] == "samples":
                     params.loc[i,(f'samples_pop{tmp_p[1]}')] = samples[tmp_p[1]]
-                if tmp_p[0] == "mu":
-                    params.loc[i,'mu'] = mu
-                if tmp_p[0] == "tau":
-                    params.loc[i,'tau'] = tau
+                if tmp_p[0] == "speciation_initiation":
+                    params.loc[i,'speciation_initiation'] = speciation_initiation
+                if tmp_p[0] == "speciation_completion":
+                    params.loc[i,'speciation_completion'] = speciation_completion
                 if tmp_p[0] == "deme_sizes":
                     params.loc[i,(f'deme_sizes_pop{tmp_p[1]}_t{tmp_p[2]}')] = \
                         deme_sizes[tmp_p[1]][tmp_p[2]]
@@ -242,24 +254,28 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
                     params.loc[i,(f'migr_t{migr_times[tmp_p[1]]}')] = \
                         migr[tmp_p[1]]
             # Save sumstat
-            abund.append(sumstat.getAbund(phylo, spmodel = spmodel))
-            diver.append(sumstat.getDeme(phylo, spmodel = spmodel, div = True))
+            abund.append(sumstat.getAbund(phylo, species_definition = species_definition))
+            diver.append(sumstat.getDeme(phylo, species_definition = species_definition, div = True))
             # Save tree
-            trees += phylo.write() + "\n"
+            if save_trees:
+                trees.append(phylo.write() + "\n")
             failed = 0
             i+=1
         else :
-            failed += 1      
+            failed += 1
         #################################################################
         ####                    RESAMPLING                           ####
         #################################################################
-        samples, deme_sizes, mu, tau, gr_rates, changetimes, mrca, migr, migr_times, \
-                    splits, verbose, seed, prior_locate = check_params(
-            samples = samples, deme_sizes = deme_sizes, mu = mu, tau = tau,
+        (samples, deme_sizes, speciation_initiation, speciation_completion,
+        gr_rates, changetimes, mrca, migr, migr_times, \
+                    splits, verbose, _, prior_locate) = check_params(
+            samples = samples, deme_sizes = deme_sizes,
+            speciation_initiation = speciation_initiation,
+            speciation_completion = speciation_completion,
             gr_rates = gr_rates, 
             changetimes = changetimes, mrca = mrca, migr = migr, 
             migr_times = migr_times, splits = splits, 
-            verbose = verbose, seed = seed, prior_locate = prior_locate
+            verbose = verbose, seed = prior_rng.getrandbits(32), prior_locate = prior_locate
         )
 
     if failed >= 100 : raise ValueError("Too many simulations have failed")
@@ -283,8 +299,8 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
             saved += params.to_string(float_format=lambda x: '%E' % x)
         if "Sumstat" in output :
             saved += "\n###\n" + sumstats.to_string()
-        if "Trees" in output : 
-            saved += "\n###\n" + trees
+        if save_trees: 
+            saved += "\n###\n" + "".join(trees)
 
         print('\nSimulation saved in :', file_name, '\n')
         f = open(file_name, "w")
@@ -294,7 +310,7 @@ def dosimuls(nsim, samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
     result = [params, sumstats]
     return result
 
-def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None, 
+def check_params(samples, deme_sizes, speciation_initiation, speciation_completion = 0, gr_rates = None, 
                    changetimes = None, mrca = None, 
                    migr = 1, migr_times = None, splits = None,
                    verbose = False, seed = None, prior_locate = None, debug = 
@@ -321,32 +337,35 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
         # TODO : warning here maybe and more idiotproof
 
     # prior_locate will pass this if educated
+    if prior_locate is not None:
+        prior_rng = random.Random(seed)
+    
     if isinstance(prior_locate, list) :
         # draw and return prior values
         for prior in prior_locate :
             if prior[0] == "samples": # draw prior for qamples
                 samples[prior[1]] = round(
-                    sample(prior[3][0], prior[3][1], prior[3][2], seed = seed)
+                    sample(prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32))
                 )
-            if prior[0] == "mu": # draw prior for mu
-                mu = sample(prior[3][0], prior[3][1], prior[3][2], seed = seed)
-            if prior[0] == "tau": # draw prior for tau
-                tau = sample(prior[3][0], prior[3][1], prior[3][2], seed = seed)
+            if prior[0] == "speciation_initiation": # draw prior for speciation_initiation
+                speciation_initiation = sample(prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32))
+            if prior[0] == "speciation_completion": # draw prior for speciation_completion
+                speciation_completion = sample(prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32))
             if prior[0] == "deme_sizes": # draw prior for deme_sizes
                 deme_sizes[prior[1]][prior[2]] = round(
-                    sample(prior[3][0], prior[3][1], prior[3][2], seed = seed)
+                    sample(prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32))
                 )
             if prior[0] == "changetimes": # draw prior for changetimes
                 changetimes[prior[1]][prior[2]] = round(
-                    sample(prior[3][0], prior[3][1], prior[3][2], seed = seed)
+                    sample(prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32))
                 )
             if prior[0] == "gr_rates": # draw prior for gr_rates
                 gr_rates[prior[1]][prior[2]] = sample(
-                    prior[3][0], prior[3][1], prior[3][2], seed = seed
+                    prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32)
                 )
             if prior[0] == "migr":
                 migr[prior[1]] = sample(
-                    prior[3][0], prior[3][1], prior[3][2], seed = seed
+                    prior[3][0], prior[3][1], prior[3][2], seed = prior_rng.getrandbits(32)
                 )
 
     #################################################################
@@ -365,7 +384,7 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
                 prior_locate.append(["samples", i, 0, samples[i]])
                 samples = copy.deepcopy(samples)
                 samples[i] = round(sample(
-                    samples[i][0], samples[i][1], samples[i][2], seed = seed
+                    samples[i][0], samples[i][1], samples[i][2], seed = prior_rng.getrandbits(32)
                 ))
             if not isinstance(samples[i], int):
                 raise ValueError("samples should all be ints")
@@ -395,7 +414,7 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
                                 changetimes = copy.deepcopy(changetimes)
                                 changetimes[i][ii] = round(sample(
                                     changetimes[i][ii][0], changetimes[i][ii][1],
-                                    changetimes[i][ii][2], seed = seed
+                                    changetimes[i][ii][2], seed = prior_rng.getrandbits(32)
                                 ))
                         if not all(isinstance(y, (float, int)) for y in changetimes[i]) :
                             raise ValueError("changetimes must be int, list of"+
@@ -447,7 +466,7 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
                                 deme_sizes = copy.deepcopy(deme_sizes)
                                 deme_sizes[i][ii] = round(sample(
                                     deme_sizes[i][ii][0], deme_sizes[i][ii][1],
-                                    deme_sizes[i][ii][2], seed = seed
+                                    deme_sizes[i][ii][2], seed = prior_rng.getrandbits(32)
                                 ))
 
                         if not all(isinstance(y, (float, int)) for y in deme_sizes[i]) :
@@ -482,22 +501,22 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
             
         # if isinstance(deme_sizes, float) :
         #     deme_sizes = [[int(deme_sizes)]] * npop
-        # check mu
+        # check speciation_initiation
         # draw prior
-        if isinstance(mu, list) and len(mu) == 3 and prior_locate is not None and \
-             all([x > 0 and x < 1 for x in mu[:2]]):
-            prior_locate.append(["mu", 0, 0, mu])
-            mu = copy.deepcopy(mu)
-            mu = sample(mu[0], mu[1], mu[2])
-        if not isinstance(mu, (int,float)) or mu < 0 or mu > 1 :
-            raise ValueError("mu must be a float between 0 and 1")
-        # check tau
+        if isinstance(speciation_initiation, list) and len(speciation_initiation) == 3 and prior_locate is not None and \
+             all([x > 0 and x < 1 for x in speciation_initiation[:2]]):
+            prior_locate.append(["speciation_initiation", 0, 0, speciation_initiation])
+            speciation_initiation = copy.deepcopy(speciation_initiation)
+            speciation_initiation = sample(speciation_initiation[0], speciation_initiation[1], speciation_initiation[2], prior_rng.getrandbits(32))
+        if not isinstance(speciation_initiation, (int,float)) or speciation_initiation < 0 or speciation_initiation > 1 :
+            raise ValueError("speciation_initiation must be a float between 0 and 1")
+        # check speciation_completion
         # draw prior
-        if isinstance(tau, list) and len(tau) == 3 and prior_locate is not None and \
-             all([x >= 0 for x in tau[:2]]):
-            prior_locate.append(["tau", 0, 0, tau])
-            tau = copy.deepcopy(tau)
-            tau = sample(tau[0], tau[1], tau[2])
+        if isinstance(speciation_completion, list) and len(speciation_completion) == 3 and prior_locate is not None and \
+             all([x >= 0 for x in speciation_completion[:2]]):
+            prior_locate.append(["speciation_completion", 0, 0, speciation_completion])
+            speciation_completion = copy.deepcopy(speciation_completion)
+            speciation_completion = sample(speciation_completion[0], speciation_completion[1], speciation_completion[2], prior_rng.getrandbits(32))
         # check gr_rates
         if gr_rates is not None and changetimes is not None:
             isint_rates = True
@@ -516,7 +535,7 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
                                 gr_rates = copy.deepcopy(gr_rates)
                                 gr_rates[i][ii] = sample(
                                     gr_rates[i][ii][0], gr_rates[i][ii][1],
-                                    gr_rates[i][ii][2], seed = seed
+                                    gr_rates[i][ii][2], seed = prior_rng.getrandbits(32)
                                 )
                         if not all(isinstance(y, (float, int)) for y in gr_rates[i]) :
                             isint_rates = False
@@ -585,7 +604,7 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
                             prior_locate.append(["migr", i, 0, migr[i]])
                             migr = copy.deepcopy(migr)
                             migr[i] = sample(
-                                migr[i][0], migr[i][1], migr[i][2], seed = seed
+                                migr[i][0], migr[i][1], migr[i][2], seed = prior_rng.getrandbits(32)
                             )
                         elif not isinstance(migr[i][0], list) : # case [[0,'a], ['a, 0]]
                             if len(migr[i]) != len(migr) or len(migr) != npop:
@@ -638,9 +657,9 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
                     raise ValueError("all times in _splits should be strictly"+
                     " positive")
                 
-                if any(splits[i][0]) > npop or splits[i][1] > npop  :
-                    raise ValueError("Split events do not match provided deme"+
-                    " information")
+                derived_demes, source_deme, _ = splits[i]
+                if not 0 <= source_deme < npop or any(not 0 <= deme < npop for deme in derived_demes):
+                    raise ValueError("Split events do not match provided deme information")
 
                 if splits[i][2] >= len(changetimes[splits[i][1]]):
                     raise ValueError("split times in splits should also appear"+
@@ -678,13 +697,14 @@ def check_params(samples, deme_sizes, mu, tau = 0, gr_rates = None,
         if seed is not None and isinstance(seed, float):
             seed = int(seed)
 
-    return samples, deme_sizes, mu, tau, gr_rates, changetimes, mrca, migr, \
+    return samples, deme_sizes, speciation_initiation, speciation_completion, gr_rates, changetimes, mrca, migr, \
                     migr_times, splits, verbose, seed, prior_locate
 
 
 
-def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
-             age = "mutation", gr_rates = None, changetimes = None,
+def simulate(samples, deme_sizes, speciation_initiation,
+             speciation_completion = 0, speciation_model = "point",
+             species_definition = "loose", gr_rates = None, changetimes = None,
              mrca = None, migr = 1, migr_times = None, splits = None,
              verbose = False, seed = None, force = False, debug = False):
     """
@@ -716,7 +736,7 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
         list containing for each deme, a list of past Jm sizes in which the
         first element is the current size of the assemblage and the nth element
         is the size of Jm at epoch n 
-    mu : float
+    speciation_initiation : float
         the point mutation rate must be comprised between between 0 and 1.
     gr_rates: float or nested list of floats
         the growth rates for each deme at each given period. Should be a nested
@@ -731,12 +751,13 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
         simulated, should be a nested list containing for each deme, a list of
         times at which changes occured in which the first element is 0.
         
-    spmodel = {"genealogy", "loose", "lacy", "paraphyletic"}
-        default = "paraphyletic" : string
+    species_definition = {"genealogy", "loose", "lacy"}
+        default = "loose" : string
 
         - "genealogy"
         The complete genealogy is retained before mutation sprinkling.
-        Cannot be coerced in a species tree.
+        Can be coerced in a phylogeny with ecophylo.toPhylo().
+        Return in tskit format /!\
         
         - "loose"
         The complete genealogy is collapsed in a set of monophyletic clades
@@ -756,13 +777,6 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
         species cluster. This is the coarsest partition of the present-day
         individuals as it usually needs to XXXXX : individuals with the same
         labels can be in different species. This is equivalent to splitters.
-        
-        - "paraphyletic"
-        The complete genealogy is collapsed in a set of monophyletic lineages
-        as a "label-tree" rather than a species tree. This is equivalent to
-        Hubbell's UNTB and associated research (Jabot & Chave 2009). See more
-        in Manceau, Lambert 2018 but note what we call "paraphyletic" is
-        analogous to what they call "phenotypic", implying phenotypes.
 
     mrca = None : int
         # TODO : document this when it is implemented
@@ -801,11 +815,7 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
     seed = None : int
         set seed for entire simulation
     debug = False : bool
-        change the return function, returns a tuple containing the phylogeny,
-        the number of species before the partitioning, the number of species
-        after the partitioning, the number of singleton before the partitioning
-        the number of singleton after the partitioning, the tmrca of the tree
-        before the partitioning, the tmrca after the partitioning
+        returns the annotated genealogy and the phylogeny 
     
     Examples
     --------
@@ -840,12 +850,21 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
       |   /-sp5
        \-|
           \-sp6
-    """ 
+    """
+    
+    if species_definition not in ("loose", "lacy", "genealogy"):
+        raise ValueError(f"species_definition = {species_definition} is invalid"
+                         + ", valid input : 'loose', 'lacy', 'genealogy'")
+    
     # Idiotproof
     if not force :
-        samples, deme_sizes, mu, tau, gr_rates, changetimes, mrca, migr, migr_times,\
-                        splits, verbose, seed, prior_locate = check_params(
-            samples = samples, deme_sizes = deme_sizes, mu = mu, tau = tau,  
+        (
+        samples, deme_sizes, speciation_initiation, speciation_completion,
+        gr_rates, changetimes, mrca, migr, migr_times,\
+                        splits, verbose, seed, prior_locate ) = check_params(
+            samples = samples, deme_sizes = deme_sizes, speciation_initiation =
+            speciation_initiation, speciation_completion =
+            speciation_completion,  
             gr_rates = gr_rates, changetimes = changetimes,
             mrca = mrca, migr = migr, migr_times = migr_times,
             splits = splits, verbose = verbose, seed = seed, debug = debug,
@@ -989,19 +1008,22 @@ def simulate(samples, deme_sizes, mu, tau = 0, spmodel = "paraphyletic",
                              " fixed limit ({mrca})")
     #print(tree.draw(format="unicode"))
     
-    if spmodel == "genealogy":
+    if species_definition == "genealogy":
         return tree
     
     node_labels = {u: str(u)+'_'+str(tree.population(u)) for u in tree.nodes()\
                                                            if tree.is_sample(u)}
         
     tree = Tree(tree.newick(node_labels = node_labels))
-    
-    phylo = phylogen.toPhylo(
-        tree= tree, mu= mu, tau= tau, spmodel = spmodel, age = age, seed= seed,
-        debug = debug)
 
-    return phylo
+    return phylogen.toPhylo(
+        G=tree,
+        speciation_model=speciation_model,
+        speciation_initiation=speciation_initiation,
+        speciation_completion=speciation_completion,
+        species_definition=species_definition,
+        seed=seed,
+        debug=debug)
 
 
 def sample(lower, upper, distr = "uniform", seed = None):
@@ -1042,7 +1064,7 @@ def sample(lower, upper, distr = "uniform", seed = None):
     if seed is not None and not isinstance(seed, (int,float)):
             raise ValueError("seed must be an integer")
 
-    random.seed(seed)
+    rng = random.Random(seed)
     if upper == lower :
         return upper
 
@@ -1052,9 +1074,9 @@ def sample(lower, upper, distr = "uniform", seed = None):
         upper = tmp
 
     if distr == "uniform":
-        p = random.uniform(lower,upper)
+        p = rng.uniform(lower,upper)
     elif distr == "log_unif":
-        p = loguniform(lower, upper).rvs(random_state = int(seed) if seed is not None else None)
+        p = loguniform(lower, upper).ppf(rng.random())
     else :
         raise ValueError("This distribution is not implemented")
     return p 
@@ -1064,7 +1086,7 @@ def flatten(x):
     """
     lizzy need to document this because thx SO
     """
-    if isinstance(x, collections.Iterable) and not isinstance(x, str):
+    if isinstance(x, Iterable) and not isinstance(x, str):
         return [a for i in x for a in flatten(i)]
     else:
         return [x]
