@@ -19,7 +19,6 @@ Functions :
 import msprime
 import random
 import numpy as np
-from ete3 import Tree
 import pandas as pd
 from scipy.stats import loguniform
 from collections.abc import Iterable
@@ -1010,11 +1009,6 @@ def simulate(samples, deme_sizes, speciation_initiation,
     
     if species_definition == "genealogy":
         return tree
-    
-    node_labels = {u: str(u)+'_'+str(tree.population(u)) for u in tree.nodes()\
-                                                           if tree.is_sample(u)}
-        
-    tree = Tree(tree.newick(node_labels = node_labels))
 
     return phylogen.toPhylo(
         G=tree,

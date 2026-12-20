@@ -15,7 +15,8 @@ References :
 """
 
 import numpy as np
-from ete3 import TreeNode
+from ete3 import TreeNode, Tree
+import tskit
 
 def toPhylo(G,
             speciation_model,
@@ -32,8 +33,8 @@ def toPhylo(G,
     
     # INPUT CHECKS
     
-    if not isinstance(G, TreeNode):
-        raise ValueError('Input genealogy G must have a TreeNode class, here '
+    if not isinstance(G, (TreeNode, tskit.Tree)):
+        raise ValueError('Input genealogy G must have a TreeNode class, or a tskit.Tree here '
                          + f'is provided an object of class {type(G).__name__}.')
         
     if not isinstance(speciation_initiation, (int, float)) or not (0 <= speciation_initiation <= 1):
@@ -74,7 +75,15 @@ def toPhylo(G,
         np.random.seed(seed)
     
     # PREPARATION DE G
-    G_prepared = G
+    
+    if isinstance(G, tskit.Tree):
+        if G.num_roots != 1:
+            raise ValueError("the genealogy must have a single root")
+        node_labels = {u: str(u)+'_'+str(G.population(u)) for u in G.samples()}
+        G_prepared = Tree(G.newick(node_labels = node_labels))
+        del node_labels
+    else:
+        G_prepared = G
     for node in G_prepared.traverse("preorder"):
         node.add_feature("label", None)
         if node.is_leaf():

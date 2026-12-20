@@ -34,6 +34,7 @@ setuptools.setup(
         "pandas",
         "scipy",
         "msprime",
+        "tskit",
         "ete3",
         "six",
         "legacy-cgi; python_version >= '3.13'",
