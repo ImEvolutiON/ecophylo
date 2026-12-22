@@ -19,17 +19,13 @@ from collections import Counter
 import numpy as np
 from ete3 import TreeNode
 
-def getSAD(tree, method="rad", base=1.1, species_definition=None):
+def getSAD(tree, method="rad", base=2):
     if method not in ("rad", "exact", "binned"):
         raise ValueError("method must be 'rad', 'exact' or 'binned'.")
-    if method == "binned" and base <=1:
-        raise ValueError("base muste be greater than 1.")
-        if species_definition is None:
-            species_definition = getattr(tree, "species_definition", None)
-        if species_definition not in ("loose", "lacy"):
-            raise ValueError("species_definition must be 'loose' or 'lacy'")
-        
-    abund = getAbund(tree, species_definition=species_definition)
+    if method == "binned" and (not np.isfinite(base) or base<=1):
+        raise ValueError("base must be greater than 1.")
+
+    abund = getAbund(tree)
 
     if method == "rad":
         return np.sort(abund)[::-1]
@@ -38,15 +34,26 @@ def getSAD(tree, method="rad", base=1.1, species_definition=None):
         return np.bincount(abund, minlength=sum(abund)+1)[1:]
     
     if method == "binned":
-        raise NotImplementedError("method='binned' is not implemented")
+        n = sum(abund)
+        all_abund = np.arange(1, n+1) # create all possible abundances
+        # transform all possible abundances in log coordinates of the log space of the base
+        # all_abund = [1, 2,    3,    4,    5,    6,    7,    8,    9,    10]
+        # logs      = [0, 1.71, 2.71, 3.42, 3.97, 4.42, 4.80, 5.13, 5.42, 5.68]
+        logs = np.log2(all_abund) / np.log2(base)
+        # assign each abundance to its upper log coordinate (ceil)
+        # all_abund = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        # log_bins  = [0, 2, 3, 4, 4, 5, 5, 6, 6,  6]
+        log_bins = np.ceil(logs - 4*np.spacing(logs))
+        # 
+        classes, abund_to_bin = np.unique(log_bins, return_inverse=True)
+        # To be explained
+        indices = abund_to_bin[np.asarray(abund)-1]
+        return np.bincount(indices, minlength=classes.size)
+        
 
-def getLTT(tree, species_definition = None, graph = False):
+def getLTT(tree, graph = False):
     if not isinstance(tree, TreeNode):
         raise ValueError("tree must be an ETE3 TreeNode")
-    if species_definition is None:
-        species_definition = getattr(tree, "species_definition", None)
-    if species_definition not in ("loose", "lacy"):
-        raise ValueError("species_definition must be 'loose' or 'lacy'")
     if not isinstance(graph, bool):
         raise ValueError("graph must be a boolean")
         
@@ -88,7 +95,6 @@ def getLTT(tree, species_definition = None, graph = False):
     result = {"time": times,
         "age": ages,
         "lineages": lineages,
-        "species_definition": species_definition,
         "age_type": "phylogenetic"}
 
     if graph:
@@ -112,29 +118,29 @@ def getLTT(tree, species_definition = None, graph = False):
 
     
             
-def getAbund(tree, samples=None, species_definition=None):
+def getAbund(tree, samples=None):
+    """
+    Grouping abundances in octaves : Preston
+    Code implementation : direct copy from vegan package vegan::as_preston but for every log base
+    """
+    
     if not isinstance(tree, TreeNode):
         raise ValueError("tree must be an ETE3 TreeNode")
-    if species_definition is None:
-        species_definition = getattr(tree, "species_definition", None)
-    if species_definition not in ("loose", "lacy"):
-        raise ValueError("species_definition must be 'loose' or 'lacy'")
     if samples is not None and not isinstance(samples, int):
         raise ValueError("samples must be an integer")
 
     abund = [len(tip.ind) for tip in tree.iter_leaves()]
+    
+    if any(a <1 for a in abund):
+        raise ValueError("Each species must have at least one individual")
 
     if samples is not None and sum(abund) != samples:
         raise ValueError("The sum of species abundances must equal samples")
     return abund
 
-def getDeme(tree, div=False, species_definition=None):
+def getDeme(tree, div=False):
     if not isinstance(tree, TreeNode):
         raise ValueError("tree must be an ETE3 TreeNode")
-    if species_definition is None:
-        species_definition = getattr(tree, "species_definition", None)
-    if species_definition not in ("loose", "lacy"):
-        raise ValueError("species_definition must be 'loose' or 'lacy'")
     rows = []
     diversity = Counter()
     n_demes = 1

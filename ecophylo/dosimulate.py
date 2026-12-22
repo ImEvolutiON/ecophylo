@@ -253,8 +253,8 @@ def dosimuls(nsim, samples, deme_sizes, speciation_initiation, speciation_comple
                     params.loc[i,(f'migr_t{migr_times[tmp_p[1]]}')] = \
                         migr[tmp_p[1]]
             # Save sumstat
-            abund.append(sumstat.getAbund(phylo, species_definition = species_definition))
-            diver.append(sumstat.getDeme(phylo, species_definition = species_definition, div = True))
+            abund.append(sumstat.getAbund(phylo))
+            diver.append(sumstat.getDeme(phylo, div = True))
             # Save tree
             if save_trees:
                 trees.append(phylo.write() + "\n")
